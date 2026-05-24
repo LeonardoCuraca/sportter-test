@@ -71,42 +71,42 @@ def get_stations_along_route(geometry: dict, max_distance_miles: float = 2.0):
     discarded_stations = []
     
     # Pre-calculate distances along route for each point
-    # We will map each station to the closest point on the route
-    print('Pre-calculating distances along route')
-    route_points = []
+    from scipy.spatial import cKDTree
+    
+    route_points_array = []
+    route_dist_along = []
     current_dist = 0.0
+    
     for i in range(len(coords)):
         lon, lat = coords[i]
         if i > 0:
             prev_lon, prev_lat = coords[i-1]
             dist = haversine(prev_lat, prev_lon, lat, lon)
             current_dist += dist
-        route_points.append({
-            'lat': lat,
-            'lon': lon,
-            'dist_along_route': current_dist
-        })
-    
-    print(f'Calculating distances along route for {candidate_stations.count()} stations')
+        route_points_array.append([lat, lon])
+        route_dist_along.append(current_dist)
+        
+    # Build KD-Tree for blazing fast spatial lookup
+    tree = cKDTree(route_points_array)
+        
     for station in candidate_stations:
         if station.latitude is None or station.longitude is None:
             continue
             
-        # Find closest point on route
-        min_dist_to_route = float('inf')
-        dist_along = 0.0
+        # Find the index of the closest point on the route using KD-Tree
+        # We use Euclidean distance on Lat/Lon to find the closest vertex (approximation)
+        # which is extremely fast and accurate enough for this purpose.
+        _, closest_idx = tree.query([station.latitude, station.longitude])
         
-        # Simple point-to-point distance (can be optimized but enough for <1000 points)
-        for pt in route_points:
-            d = haversine(station.latitude, station.longitude, pt['lat'], pt['lon'])
-            if d < min_dist_to_route:
-                min_dist_to_route = d
-                dist_along = pt['dist_along_route']
+        closest_pt = route_points_array[closest_idx]
+        
+        # Calculate the actual Haversine distance to that single closest point
+        actual_dist = haversine(station.latitude, station.longitude, closest_pt[0], closest_pt[1])
                 
-        if min_dist_to_route <= max_distance_miles:
+        if actual_dist <= max_distance_miles:
             valid_stations.append({
                 'station': station,
-                'dist_along_route': dist_along
+                'dist_along_route': route_dist_along[closest_idx]
             })
         else:
             discarded_stations.append({
