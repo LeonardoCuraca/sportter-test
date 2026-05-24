@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>Fuel Route Optimizer</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style>
+        body { margin: 0; padding: 0; height: 100vh; overflow: hidden; }
+        #map { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 0; }
+        /* Custom scrollbar for tailwind panel */
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans antialiased text-gray-800">
+    <div id="map"></div>
+
+    <!-- Floating Panel -->
+    <div class="absolute top-4 left-4 z-[1000] w-96 max-h-[calc(100vh-2rem)] flex flex-col gap-4">
+        
+        <!-- Form Card -->
+        <div class="bg-white/95 backdrop-blur-md rounded-2xl shadow-xl p-6 border border-gray-100">
+            <h1 class="text-2xl font-bold text-gray-800 mb-4 tracking-tight">Route Optimizer</h1>
+            <form method="GET" action="" class="space-y-4">
+                <input type="hidden" name="viewMap" value="true">
+                <div>
+                    <label class="block text-sm font-medium text-gray-600 mb-1">Origin</label>
+                    <input type="text" name="start" value="{{ start|default:'' }}" placeholder="e.g. Los Angeles, CA" class="w-full px-4 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-600 mb-1">Destination</label>
+                    <input type="text" name="finish" value="{{ finish|default:'' }}" placeholder="e.g. Dallas, TX" class="w-full px-4 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all">
+                </div>
+                <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-xl shadow-md transition-colors duration-200">
+                    Calculate Route
+                </button>
+            </form>
+        </div>
+
+        {% if not show_form %}
+        <!-- Results Card -->
+        <div class="bg-white/95 backdrop-blur-md rounded-2xl shadow-xl p-6 border border-gray-100 flex-1 overflow-y-auto scrollbar-hide">
+            <h2 class="text-lg font-bold text-gray-800 mb-3">Trip Summary</h2>
+            <div class="grid grid-cols-2 gap-4 mb-6">
+                <div class="bg-blue-50 rounded-xl p-3 text-center">
+                    <p class="text-xs text-blue-600 font-semibold uppercase">Distance</p>
+                    <p class="text-lg font-bold text-gray-800">{{ total_distance_miles }} <span class="text-sm font-normal text-gray-500">mi</span></p>
+                </div>
+                <div class="bg-emerald-50 rounded-xl p-3 text-center">
+                    <p class="text-xs text-emerald-600 font-semibold uppercase">Total Cost</p>
+                    <p class="text-lg font-bold text-gray-800"><span class="text-sm font-normal text-gray-500">$</span>{{ total_fuel_cost }}</p>
+                </div>
+            </div>
+
+            <h3 class="text-sm font-bold text-gray-600 uppercase mb-3">Recommended Stops ({{ fuel_stops|length }})</h3>
+            <div class="space-y-3">
+                {% for stop in fuel_stops %}
+                <div class="bg-gray-50 rounded-xl p-3 border border-gray-100">
+                    <div class="flex items-start justify-between mb-2">
+                        <div>
+                            <p class="font-bold text-gray-800">{{ forloop.counter }}. {{ stop.name }}</p>
+                            <p class="text-xs text-gray-500">{{ stop.city }}, {{ stop.state }}</p>
+                        </div>
+                        <span class="bg-blue-100 text-blue-800 text-xs font-semibold px-2 py-1 rounded-full">${{ stop.retail_price }}</span>
+                    </div>
+                    <div class="flex justify-between text-sm text-gray-600 mt-2 pt-2 border-t border-gray-200">
+                        <p>Buy: <span class="font-semibold">{{ stop.gallons_purchased }} gal</span></p>
+                        <p>Spent: <span class="font-semibold text-emerald-600">${{ stop.total_spent }}</span></p>
+                    </div>
+                </div>
+                {% empty %}
+                <p class="text-sm text-gray-500 text-center py-4">No fuel stops needed. You have enough fuel to reach the destination!</p>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <script>
+        // Initialize map
+        var map = L.map('map', {zoomControl: false}).setView([39.8283, -98.5795], 4); // Default US center
+        
+        L.control.zoom({
+            position: 'topright'
+        }).addTo(map);
+        
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '© OpenStreetMap'
+        }).addTo(map);
+
+        {% if not show_form %}
+        // Data injected from Django view
+        var routeGeoJSON = {{ route_geometry|safe }};
+        var fuelStops = {{ fuel_stops_json|safe }};
+        var discardedStops = {{ discarded_stations_json|safe }};
+        var bbox = {{ bounding_box_json|safe }};
+
+        // Draw the Bounding Box
+        if (bbox && bbox !== 'null') {
+            var bounds = [[bbox.min_lat, bbox.min_lon], [bbox.max_lat, bbox.max_lon]];
+            L.rectangle(bounds, {color: "#f97316", weight: 1, fillOpacity: 0.1}).addTo(map);
+        }
+
+        // Add the route
+        if (routeGeoJSON && routeGeoJSON !== 'null') {
+            var routeLayer = L.geoJSON(routeGeoJSON, {
+                style: function (feature) {
+                    return {color: '#3b82f6', weight: 5, opacity: 0.9}; // Tailwind blue-500
+                }
+            }).addTo(map);
+            
+            // Fit map bounds to route, with padding for the left panel (96 * 4 = 384px width approx)
+            map.fitBounds(routeLayer.getBounds(), {paddingTopLeft: [400, 0]});
+        }
+
+        // Add discarded stops with gray circles
+        if (discardedStops && discardedStops !== 'null') {
+            discardedStops.forEach(function(stop) {
+                if (stop.location && stop.location.lat && stop.location.lng) {
+                    L.circleMarker([stop.location.lat, stop.location.lng], {
+                        radius: 4,
+                        color: '#9ca3af', // Tailwind gray-400
+                        fillColor: '#9ca3af',
+                        fillOpacity: 0.5,
+                        weight: 1
+                    }).bindPopup("<div class='text-sm'><b>" + stop.name + "</b><br><span class='text-gray-500'>Discarded (too far from route)</span></div>")
+                    .addTo(map);
+                }
+            });
+        }
+
+        // Add optimal fuel stops
+        if (fuelStops && fuelStops !== 'null') {
+            fuelStops.forEach(function(stop, index) {
+                if (stop.location && stop.location.lat && stop.location.lng) {
+                    var marker = L.marker([stop.location.lat, stop.location.lng]).addTo(map);
+                    marker.bindPopup(
+                        "<div class='text-sm space-y-1'>" +
+                        "<p class='font-bold text-gray-800'>" + stop.name + "</p>" +
+                        "<p class='text-gray-600'>" + stop.address + "</p>" +
+                        "<div class='border-t border-gray-200 mt-2 pt-2'>" +
+                        "<p>Price: <span class='font-semibold'>$" + stop.retail_price + "/gal</span></p>" +
+                        "<p>Purchased: <span class='font-semibold'>" + stop.gallons_purchased + " gal</span></p>" +
+                        "<p class='text-emerald-600'>Spent: <span class='font-bold'>$" + stop.total_spent + "</span></p>" +
+                        "</div></div>"
+                    );
+                }
+            });
+        }
+        {% endif %}
+    </script>
+</body>
+</html>
