@@ -71,7 +71,9 @@ class RouteOptimizationView(View):
                     'bounding_box_json': json.dumps(bounding_box),
                     'total_distance_miles': round(total_distance, 2),
                     'total_fuel_cost': total_cost,
-                    'fuel_stops': optimal_stops
+                    'fuel_stops': optimal_stops,
+                    'start': start,
+                    'finish': finish
                 }
                 return render(request, 'api/map.html', context)
                 
